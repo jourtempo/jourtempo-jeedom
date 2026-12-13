@@ -98,6 +98,47 @@ class jourtempo extends eqLogic {
     return $limite === false || time() > $limite;
   }
 
+  /* Date du jour en cours sur la facture, à l'heure de Paris : un jour Tempo va de 6 h à 6 h, la pointe d'un jour EJP de
+     7 h à 1 h. L'API, elle, change de date à minuit. $maintenant : horodatage Unix (tests). */
+  public static function dateFacture($debut, $decalage = 0, $maintenant = null) {
+    $d = new DateTime('@' . ($maintenant === null ? time() : $maintenant));
+    $d->setTimezone(new DateTimeZone('Europe/Paris'));
+    // Heure affichée par l'horloge, traitée sans fuseau : juste aussi les nuits de changement d'heure.
+    $horloge = new DateTime($d->format('Y-m-d H:i:s'), new DateTimeZone('UTC'));
+    $horloge->modify('-' . $debut . ' hours');
+    $horloge->modify(($decalage >= 0 ? '+' : '') . $decalage . ' days');
+    return $horloge->format('Y-m-d');
+  }
+
+  /* Remet « aujourdhui » et « demain » sur le jour de la facture. */
+  public static function recaler($cle, $fichier, $maintenant = null) {
+    if (!is_array($fichier) || empty($fichier['aujourdhui']['date'])) {
+      return $fichier;
+    }
+    $debut = $cle == 'tempo' ? 6 : 1;
+    $blocs = array($fichier['aujourdhui'], $fichier['demain']);
+    foreach (array('aujourdhui' => 0, 'demain' => 1) as $jour => $decalage) {
+      $date = self::dateFacture($debut, $decalage, $maintenant);
+      $bloc = null;
+      foreach ($blocs as $b) {
+        if (isset($b['date']) && $b['date'] == $date) {
+          $bloc = $b;
+        }
+      }
+      if ($bloc === null) {
+        $code = 'inconnu';
+        if ($cle == 'tempo' && isset($fichier['calendrier'][$date])) {
+          $code = $fichier['calendrier'][$date];
+        } elseif ($cle == 'ejp' && isset($fichier['jours'][$date]['ejp'])) {
+          $code = $fichier['jours'][$date]['ejp'] ? 'ejp' : 'normal';
+        }
+        $bloc = array('date' => $date, 'code' => $code);
+      }
+      $fichier[$jour] = $bloc;
+    }
+    return $fichier;
+  }
+
   public static function code($fichier, $jour) {
     return isset($fichier[$jour]['code']) ? $fichier[$jour]['code'] : 'inconnu';
   }
@@ -140,8 +181,8 @@ class jourtempo extends eqLogic {
   }
 
   public function appliquer($donnees) {
-    $tempo = isset($donnees['tempo']) ? $donnees['tempo'] : null;
-    $ejp = isset($donnees['ejp']) ? $donnees['ejp'] : null;
+    $tempo = isset($donnees['tempo']) ? self::recaler('tempo', $donnees['tempo']) : null;
+    $ejp = isset($donnees['ejp']) ? self::recaler('ejp', $donnees['ejp']) : null;
     if ($this->getConfiguration('suivre_tempo', 1)) {
       if (self::estPerime($tempo)) {
         // Panne prolongée : jamais une ancienne couleur présentée comme actuelle.
